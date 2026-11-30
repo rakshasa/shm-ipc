@@ -154,9 +154,12 @@ child_process(torrent::system::ipc::Router* router) {
 
           // Create 10000 byte message with not just x
 
+          constexpr size_t message_size = 100000000;
+          constexpr size_t chunk_size = message_size / 10;
+
           std::string message = "Hello from CHILD process! message #" + std::to_string(i) + " " + //std::string(10000, 'x');
-            std::string(1000, 'a') + std::string(1000, 'b') + std::string(1000, 'c') + std::string(1000, 'd') + std::string(1000, 'e') +
-            std::string(1000, 'f') + std::string(1000, 'g') + std::string(1000, 'h') + std::string(1000, 'i') + std::string(1000, 'j');
+            std::string(chunk_size, 'a') + std::string(chunk_size, 'b') + std::string(chunk_size, 'c') + std::string(chunk_size, 'd') + std::string(chunk_size, 'e') +
+            std::string(chunk_size, 'f') + std::string(chunk_size, 'g') + std::string(chunk_size, 'h') + std::string(chunk_size, 'i') + std::string(chunk_size, 'j');
 
           // while (!router->write(id, strlen(message) + 1, (void*)message)) {
           // if (router->write(id, strlen(message), (void*)message) < 0) {

@@ -18,6 +18,7 @@ struct ParentHandler {
       throw std::runtime_error("PARENT:HANDLER: received close message");
 
     std::cout << "PARENT:HANDLER: received message: id:" << id << " size:" << size << " : " << std::string(static_cast<char*>(data), size) << std::endl;
+    // std::cout << "PARENT:HANDLER: received message: id:" << id << " size:" << size << " : (10) : " << std::string(static_cast<char*>(data), 10) << std::endl;
 
     // throw std::runtime_error("PARENT:HANDLER: throwing error as test");
   }

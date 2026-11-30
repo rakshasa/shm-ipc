@@ -115,7 +115,8 @@ TestHandler::on_read(void* data, uint32_t size) {
     return;
   }
 
-  std::cout << "TestHandler received message: id:" << id << " size:" << size << " : " << std::string(static_cast<char*>(data), size) << std::endl;
+  // std::cout << "TestHandler received message: id:" << id << " size:" << size << " : " << std::string(static_cast<char*>(data), size) << std::endl;
+  std::cout << "TestHandler received message: id:" << id << " size:" << size << " : (10) : " << std::string(static_cast<char*>(data), 10) << std::endl;
 }
 
 void
