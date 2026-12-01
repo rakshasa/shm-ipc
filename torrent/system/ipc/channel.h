@@ -22,14 +22,16 @@ public:
     char        data[];
   };
 
-  static constexpr uint32_t header_size     = sizeof(header_type);
-  static constexpr uint32_t cache_line_size = LT_SMP_CACHE_BYTES;
-
-  // Minimum space left at the end of the buffer for a write to be split instead of wrapped.
-  static constexpr uint32_t split_threshold = 4 * cache_line_size;
+  using write_func = std::function<void(void* data, uint32_t size)>;
 
   static constexpr uint32_t flag_polling     = 0x1;
   static constexpr uint32_t flag_interrupted = 0x2;
+
+  static constexpr uint32_t header_size      = sizeof(header_type);
+  static constexpr uint32_t cache_line_size  = LT_SMP_CACHE_BYTES;
+
+  // Minimum space left at the end of the buffer for a write to be split instead of wrapped.
+  static constexpr uint32_t split_threshold  = 4 * cache_line_size;
 
   void                initialize(uint32_t size);
 
@@ -37,17 +39,27 @@ public:
   auto&               producer_state();
 
   // Check if the producer or consumer is polling and not already interrupted.
+  //
+  // TODO: Adaptive batching & watermark heuristics to prevent sleep/wake thrashing:
+  //
+  // - Reader asleep (buffer empty): commit small first chunk (~25%) to wake reader early, then fill rest.
+  // - Both light (latency-focused): commit & wake immediately (or tiny batches) to keep data hot in L1/L2 cache.
+  // - Heavy reader / light writer: let writer fill 100% and sleep; wake writer only after draining 50-75%.
+  // - Heavy writer / both heavy or variable: batch ~25-50% chunks before waking; wake writer at ~50% free.
+
   bool                should_wake_consumer();
   bool                should_wake_producer();
-
-  // TODO: Add a write() that takes a callback to fill the data.
 
   // Like POSIX write(), returns the number of payload bytes written which may be less than 'size',
   // or -1 with errno set to EAGAIN if there is no space.
   //
   // 'wake_reader' is set if the reader should be woken; when it was possibly out of data, or at
   // least 'write_threshold' bytes are unread.
+  //
+  // TODO: Add a write() that takes a callback to fill the data.
+
   int                 write(uint32_t id, uint32_t size, void* data);
+  int                 write(uint32_t id, uint32_t size, write_func fill_data);
 
   uint32_t            write_threshold() const { return m_write_threshold; }
   void                set_write_threshold(uint32_t threshold) { m_write_threshold = threshold; }
@@ -59,21 +71,22 @@ private:
   Channel() = delete;
   ~Channel() = delete;
 
-  inline header_type*   header_at_offset(uint32_t offset);
+  inline header_type* header_at_offset(uint32_t offset);
 
-  bool                  verify_read_header(header_type* header);
+  bool                verify_read_header(header_type* header);
 
-  uint32_t              write_to_header(uint32_t id, uint32_t offset, uint32_t size, void* data);
-  void                  write_padding_header(uint32_t offset);
+  uint32_t            write_to_header(uint32_t id, uint32_t offset, uint32_t size, void* data);
+  void                write_padding_header(uint32_t offset);
 
-  // Constant values, offset by sizeof(Channel).
+  // Constant values:
 
   uint32_t              m_size{};
 
-  // Only used by the writer.
+  // Only used by the writer:
+
   uint32_t              m_write_threshold{};
 
-  // Mutable state:
+  align_cacheline
 
   std::atomic<uint32_t> m_read_offset{};
   std::atomic<uint32_t> m_write_offset{};

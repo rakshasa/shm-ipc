@@ -100,20 +100,24 @@ private:
   void                process_async_writes();
 
   using handler_map = std::map<uint32_t, RouterHandler>;
+  using write_queue = std::vector<async_write_func>;
 
   // TODO: Add a flag to shm that indicates if the other side is in an event loop and will soon
   // check the channel. This avoids unnessesary writes of wakeup messages.
-
+  //
   // TODO: Add event_fd/kevent and do control_fd in a separate thread to avoid child deadlocks.
-
-  // TODO: Allow for using std::async threads to do read/write processing, use std::atomic::wait().
+  //
+  // TODO: Every thread in a process should have its own read/write channel pair + wakeup-fd, etc.
+  //       Essentially the Router here is a thread-local router, and we need a process-wide interrupt state.
+  //       Or rather, N-M ipc, where N threads can interrupt 1 thread, that 1 thread should only check one atomic.
 
   std::unique_ptr<ControlFd> m_control_fd;
   std::unique_ptr<WakeupFd>  m_wakeup_fd{};
-  int                        m_keepalive_fd{};
 
   std::unique_ptr<Segment>   m_read_segment;
   std::unique_ptr<Segment>   m_write_segment;
+
+  int                 m_keepalive_fd{};
 
   Channel*            m_read_channel{};
   Channel*            m_write_channel{};
@@ -121,7 +125,7 @@ private:
   uint32_t            m_next_id{1};
   handler_map         m_handlers;
 
-  std::vector<async_write_func> m_async_writes;
+  write_queue         m_async_writes;
 };
 
 inline int  Router::keepalive_fd() const                     { return m_keepalive_fd; }

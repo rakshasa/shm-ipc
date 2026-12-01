@@ -191,6 +191,17 @@ Channel::write(uint32_t id, uint32_t size, void* data) {
   return first_size + second_size;
 }
 
+// Returns the number of payload bytes written, which may be less than 'size'.
+//
+// Or -1 with errno set to EAGAIN if there is no room to write the data.
+int
+Channel::write(uint32_t id, uint32_t size, write_func fill_data) {
+  // TODO: Implement this function to write data using a callback function that writes directly to the channel's buffer.
+
+  errno = ENOSYS; // Function not implemented
+  return -1;
+}
+
 Channel::header_type*
 Channel::read_header() {
   uint32_t start_offset = m_read_offset.load(std::memory_order_acquire);

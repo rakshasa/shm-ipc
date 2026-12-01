@@ -150,28 +150,12 @@ child_process(torrent::system::ipc::Router* router) {
         } else {
           uint32_t id = child_handler->channels[i % child_handler->channels.size()]->id;
 
-          // const char* message = "Hello from CHILD process!";
-
-          // Create 10000 byte message with not just x
-
           constexpr size_t message_size = 100000000;
           constexpr size_t chunk_size = message_size / 10;
 
           std::string message = "Hello from CHILD process! message #" + std::to_string(i) + " " + //std::string(10000, 'x');
             std::string(chunk_size, 'a') + std::string(chunk_size, 'b') + std::string(chunk_size, 'c') + std::string(chunk_size, 'd') + std::string(chunk_size, 'e') +
             std::string(chunk_size, 'f') + std::string(chunk_size, 'g') + std::string(chunk_size, 'h') + std::string(chunk_size, 'i') + std::string(chunk_size, 'j');
-
-          // while (!router->write(id, strlen(message) + 1, (void*)message)) {
-          // if (router->write(id, strlen(message), (void*)message) < 0) {
-          //   std::cout << "CHILD: channel full, waiting..." << std::endl;
-          //   std::this_thread::sleep_for(100ms);
-
-          //   i--;
-
-          //   /////////////
-          // } else {
-          //   last_write = std::chrono::steady_clock::now();
-          // }
 
           router->write_async([id, message = std::move(message), pos=size_t{}](auto* channel) mutable {
               std::cout << "CHILD: writing message to channel id:" << id << " size:" << message.size() << " pos:" << pos << std::endl;

@@ -91,19 +91,15 @@ Router::try_register_handler(uint32_t id, data_func on_read, data_func on_error)
   if ((id & flag_mask) != 0)
     throw torrent::internal_error("Router::try_register_handler(): id has reserved bits set");
 
-  // TODO: Optimize to avoid double lookup.
-  auto itr = m_handlers.find(id);
-
-  if (itr != m_handlers.end())
-    return false;
-
   if (!on_read)
     throw torrent::internal_error("Router::try_register_handler(): on_read handler is required");
+
   if (!on_error)
     throw torrent::internal_error("Router::try_register_handler(): on_error handler is required");
 
-  m_handlers[id] = RouterHandler{on_read, on_error};
-  return true;
+  auto [itr, inserted] = m_handlers.try_emplace(id, RouterHandler{on_read, on_error});
+
+  return inserted;
 }
 
 void
