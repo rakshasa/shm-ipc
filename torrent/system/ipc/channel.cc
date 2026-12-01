@@ -43,18 +43,6 @@ Channel::verify_read_header(header_type* header) {
   return true;
 }
 
-uint32_t
-Channel::write_to_header(uint32_t id, uint32_t offset, uint32_t size, void* data) {
-  auto* header = header_at_offset(offset);
-  header->id   = id;
-  header->size = size;
-
-  if (size > 0)
-    std::memcpy(header->data, data, size);
-
-  return align_size_to_cacheline(offset + header_size + size);
-}
-
 void
 Channel::write_padding_header(uint32_t offset) {
   auto* header = header_at_offset(offset);
@@ -82,25 +70,34 @@ Channel::initialize(uint32_t size) {
   m_consumer_state = 0;
 }
 
-// Returns the number of payload bytes written, which may be less than 'size'.
-//
-// Or -1 with errno set to EAGAIN if there is no room to write the data.
+namespace {
+
+template <typename FillData>
+uint32_t
+write_to_header(char* addr, uint32_t id, uint32_t offset, uint32_t size, FillData& fill_data) {
+  auto* header = reinterpret_cast<Channel::header_type*>(addr + offset);
+  header->id   = id;
+  header->size = size;
+
+  if (size > 0)
+    fill_data(header->data, size);
+
+  return align_size_to_cacheline(offset + Channel::header_size + size);
+}
+
+template <typename FillData>
 int
-Channel::write(uint32_t id, uint32_t size, void* data) {
+write_to_channel(char* addr, uint32_t channel_size, uint32_t write_threshold,
+                 std::atomic<uint32_t>& read_offset, std::atomic<uint32_t>& write_offset,
+                 uint32_t id, uint32_t size, FillData& fill_data) {
+  constexpr auto cache_line_size = Channel::cache_line_size;
+  constexpr auto header_size = Channel::header_size;
+
   if (id == 0)
     throw torrent::internal_error("Channel::write() invalid id");
 
-  // if (data == nullptr)
-  //   throw torrent::internal_error("Channel::write() data is null");
-
-  // if (size == 0)
-  //   throw torrent::internal_error("Channel::write() size is zero");
-
-  if (size == 0 && data != nullptr)
-    throw torrent::internal_error("Channel::write() size is zero but data is not null");
-
-  uint32_t start_offset = m_read_offset.load(std::memory_order_acquire);
-  uint32_t old_offset   = m_write_offset.load(std::memory_order_acquire);
+  uint32_t start_offset = read_offset.load(std::memory_order_acquire);
+  uint32_t old_offset   = write_offset.load(std::memory_order_acquire);
   uint32_t end_offset   = old_offset;
 
   uint32_t first_size  = 0;
@@ -114,7 +111,7 @@ Channel::write(uint32_t id, uint32_t size, void* data) {
       return size >= cache_line_size ? size - header_size : 0;
     };
 
-  if (end_offset == m_size) {
+  if (end_offset == channel_size) {
     // Resetting end_offset would mark this as an empty buffer.
     if (start_offset == 0) {
       errno = EAGAIN;
@@ -132,7 +129,7 @@ Channel::write(uint32_t id, uint32_t size, void* data) {
 
   // Check if we should write to the end of the buffer.
   if (end_offset >= start_offset) {
-    first_size  = std::min(size,              data_size(m_size - end_offset));
+    first_size  = std::min(size,              data_size(channel_size - end_offset));
     second_size = std::min(size - first_size, data_size(size_with_padding(start_offset)));
 
     // TODO: Reconsider write_threshold, we're going to wake up the reader anyway so just push it through?
@@ -140,7 +137,7 @@ Channel::write(uint32_t id, uint32_t size, void* data) {
     // TODO: Although if the reader needs to do e.g. disk I/O it may be better to wait. So make the
     // write_treshold configurable, and maybe even per-id. (or rather as an argument to write())
 
-    if (first_size + second_size < std::min(size, m_write_threshold)) {
+    if (first_size + second_size < std::min(size, write_threshold)) {
       if (start_offset == end_offset)
         throw torrent::internal_error("Channel::write() start_offset == end_offset but can't write");
 
@@ -148,10 +145,10 @@ Channel::write(uint32_t id, uint32_t size, void* data) {
       return -1;
     }
 
-    end_offset = write_to_header(id, end_offset, first_size, data);
+    end_offset = write_to_header(addr, id, end_offset, first_size, fill_data);
 
     if (second_size > 0) {
-      if (end_offset != m_size)
+      if (end_offset != channel_size)
         throw torrent::internal_error("Channel::write() end_offset not at end of buffer");
 
       end_offset = 0;
@@ -160,7 +157,7 @@ Channel::write(uint32_t id, uint32_t size, void* data) {
   } else {
     second_size = std::min(size, data_size(size_with_padding(start_offset - end_offset)));
 
-    if (second_size < std::min(size, m_write_threshold)) {
+    if (second_size < std::min(size, write_threshold)) {
       errno = EAGAIN;
       return -1;
     }
@@ -168,12 +165,12 @@ Channel::write(uint32_t id, uint32_t size, void* data) {
 
   // Write the second part of the data at the start of the buffer.
   if (second_size > 0)
-    end_offset = write_to_header(id, end_offset, second_size, static_cast<char*>(data) + first_size);
+    end_offset = write_to_header(addr, id, end_offset, second_size, fill_data);
 
   if (end_offset % cache_line_size != 0)
     throw torrent::internal_error("Channel::write() end_offset not aligned to cache line size");
 
-  if (end_offset > m_size)
+  if (end_offset > channel_size)
     throw torrent::internal_error("Channel::write() end_offset exceeds buffer size");
 
   if (first_size + second_size == 0)
@@ -186,20 +183,39 @@ Channel::write(uint32_t id, uint32_t size, void* data) {
     throw torrent::internal_error("Channel::write() first_size is zero but end_offset >= start_offset");
 
   std::atomic_thread_fence(std::memory_order_release);
-  m_write_offset.store(end_offset, std::memory_order_release);
+  write_offset.store(end_offset, std::memory_order_release);
 
   return first_size + second_size;
 }
 
-// Returns the number of payload bytes written, which may be less than 'size'.
-//
-// Or -1 with errno set to EAGAIN if there is no room to write the data.
+} // namespace anonymous
+
+int
+Channel::write(uint32_t id, uint32_t size, void* data) {
+  if (id == 0)
+    throw torrent::internal_error("Channel::write() invalid id");
+
+  if (size == 0 && data != nullptr)
+    throw torrent::internal_error("Channel::write() size is zero but data is not null");
+
+  auto* source = static_cast<char*>(data);
+  auto fill_data = [&source](void* dest, uint32_t length) {
+    std::memcpy(dest, source, length);
+    source += length;
+  };
+
+  return write_to_channel(m_addr, m_size, m_write_threshold, m_read_offset, m_write_offset, id, size, fill_data);
+}
+
 int
 Channel::write(uint32_t id, uint32_t size, write_func fill_data) {
-  // TODO: Implement this function to write data using a callback function that writes directly to the channel's buffer.
+  if (id == 0)
+    throw torrent::internal_error("Channel::write() invalid id");
 
-  errno = ENOSYS; // Function not implemented
-  return -1;
+  if (!fill_data)
+    throw torrent::internal_error("Channel::write() fill_data is empty");
+
+  return write_to_channel(m_addr, m_size, m_write_threshold, m_read_offset, m_write_offset, id, size, fill_data);
 }
 
 Channel::header_type*

@@ -53,12 +53,11 @@ public:
   // Like POSIX write(), returns the number of payload bytes written which may be less than 'size',
   // or -1 with errno set to EAGAIN if there is no space.
   //
-  // 'wake_reader' is set if the reader should be woken; when it was possibly out of data, or at
-  // least 'write_threshold' bytes are unread.
-  //
-  // TODO: Add a write() that takes a callback to fill the data.
-
   int                 write(uint32_t id, uint32_t size, void* data);
+
+  // Calls fill_data once per contiguous payload segment, in order, before publishing the write.
+  // It is not called on EAGAIN. It must fill each segment and must not re-enter this writer.
+  // If it throws, no data is published, although its own side effects are not rolled back.
   int                 write(uint32_t id, uint32_t size, write_func fill_data);
 
   uint32_t            write_threshold() const { return m_write_threshold; }
@@ -75,7 +74,6 @@ private:
 
   bool                verify_read_header(header_type* header);
 
-  uint32_t            write_to_header(uint32_t id, uint32_t offset, uint32_t size, void* data);
   void                write_padding_header(uint32_t offset);
 
   // Constant values:
